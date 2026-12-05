@@ -1,0 +1,73 @@
+{
+  "title": "projects",
+  "type": "object",
+  "properties": {
+    "id": {
+      "type": "integer"
+    },
+    "title": {
+      "type": "string"
+    },
+    "requirement": {
+      "type": "string",
+      "format": "text"
+    },
+    "stage": {
+      "type": "string"
+    },
+    "messages": {
+      "type": "string",
+      "format": "text"
+    },
+    "design": {
+      "type": "string",
+      "format": "text"
+    },
+    "design_version": {
+      "type": "integer"
+    },
+    "frontend_stack": {
+      "type": "string"
+    },
+    "backend_stack": {
+      "type": "string"
+    },
+    "code_files": {
+      "type": "string",
+      "format": "text"
+    },
+    "demo_html": {
+      "type": "string",
+      "format": "text"
+    },
+    "code_version": {
+      "type": "integer"
+    },
+    "published": {
+      "type": "boolean"
+    },
+    "slug": {
+      "type": "string"
+    },
+    "summary": {
+      "type": "string",
+      "format": "text"
+    },
+    "created_at": {
+      "type": "string",
+      "format": "date-time",
+      "read_only": true
+    },
+    "updated_at": {
+      "type": "string",
+      "format": "date-time",
+      "read_only": true
+    }
+  },
+  "required": [
+    "id",
+    "title",
+    "stage"
+  ],
+  "create_only": false
+}
