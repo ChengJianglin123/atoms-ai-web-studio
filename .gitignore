@@ -1,7 +1,0 @@
-node_modules/
-dist/
-.env*
-.mgx/
-__pycache__/
-*.pyc
-.venv/

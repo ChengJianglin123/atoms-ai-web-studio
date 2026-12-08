@@ -25,7 +25,7 @@ const NOTE_W = 230, GAP_X = 140, GAP_Y = 60;
 const EL_H: Record<string, number> = { input: 44, button: 44, link: 26, text: 30, list: 92, card: 78, modal: 100 };
 const elH = (e: DesignElement) => EL_H[e.type] ?? 40;
 const mockH = (els: DesignElement[], device: Device) => (device === 'desktop' ? 122 : 110) + els.reduce((s, e) => s + elH(e) + 8, 0);
-const noteH = (els: DesignElement[]) => 40 + els.length * 64;
+const noteH = (els: DesignElement[], data = 0) => 40 + els.length * 64 + (data ? 24 + data * 26 : 0);
 
 function Badge({ n }: { n: number }) {
   return <span className="absolute -left-2 -top-2 z-10 flex h-5 w-5 items-center justify-center rounded-full bg-amber-400 text-[10px] font-bold text-black shadow">{n}</span>;
@@ -71,6 +71,16 @@ function Widget({ e, n, t }: { e: DesignElement; n: number; t: DesignTheme }) {
   }
 }
 
+/** High-fidelity page mockup rendered at its real viewport size, then scaled down. */
+function Mock({ html, vp, scale }: { html: string; vp: { w: number; h: number }; scale: number }) {
+  return (
+    <div className="relative flex-1 overflow-hidden bg-white">
+      <iframe title="设计稿" srcDoc={html} sandbox="" className="pointer-events-none absolute left-0 top-0 origin-top-left border-0"
+        style={{ width: vp.w, height: vp.h, transform: `scale(${scale})` }} />
+    </div>
+  );
+}
+
 export default function FlowDiagram({ design, device = 'desktop', viewport }: { design: Design; device?: Device; viewport?: { w: number; h: number } }) {
   const desk = device === 'desktop';
   const theme = { ...DEFAULT_THEME, ...(design.theme || {}) };
@@ -93,7 +103,7 @@ export default function FlowDiagram({ design, device = 'desktop', viewport }: { 
   const colY: Record<number, number> = {};
   const pos: Record<string, { x: number; y: number; h: number; mh: number }> = {};
   design.pages.forEach((p) => {
-    const l = level[p.id], mh = Math.max(minH, mockH(p.elements, device)), h = Math.max(mh, noteH(p.elements)) + 30, y = colY[l] ?? 0;
+    const l = level[p.id], mh = p.html ? minH + (desk ? 52 : 0) : Math.max(minH, mockH(p.elements, device)), h = Math.max(mh, noteH(p.elements, p.data?.length)) + 30, y = colY[l] ?? 0;
     pos[p.id] = { x: 50 + l * (NODE_W + GAP_X), y: 50 + y, h, mh };
     colY[l] = y + h + GAP_Y;
   });
@@ -121,6 +131,7 @@ export default function FlowDiagram({ design, device = 'desktop', viewport }: { 
                     <span>←</span><span>→</span><span>⟳</span>
                     <span className="flex-1 truncate rounded-full bg-slate-100 px-3 py-0.5">https://app.example.com/{p.id}</span><span className="text-slate-400">{vp.w}×{vp.h}</span>
                   </div>
+                  {p.html ? <Mock html={p.html} vp={vp} scale={SCALE[device]} /> : <>
                   <div className="flex items-center justify-between border-b border-black/5 px-4 py-1.5 text-[11px] shadow-sm" style={{ ...bgStyle(theme.header), color: theme.text }}>
                     <span className="flex items-center gap-1.5 font-semibold"><span className="h-3 w-3 rounded" style={{ backgroundColor: theme.primary }} />{design.title}</span>
                     <span className="flex gap-3 opacity-60"><span className="font-medium opacity-100" style={{ color: theme.primary }}>{p.name}</span><span className="h-2 w-10 self-center rounded bg-slate-200" /><span className="h-2 w-10 self-center rounded bg-slate-200" /></span>
@@ -130,10 +141,11 @@ export default function FlowDiagram({ design, device = 'desktop', viewport }: { 
                   {p.elements.map((e, j) => <Widget key={j} e={e} n={j + 1} t={theme} />)}
                 </div>
                   </div>
-                  <div className="border-t border-black/5 px-4 py-1.5 text-center text-[9px] opacity-60" style={{ ...bgStyle(theme.header), color: theme.text }}>© {design.title}</div>
+                  <div className="border-t border-black/5 px-4 py-1.5 text-center text-[9px] opacity-60" style={{ ...bgStyle(theme.header), color: theme.text }}>© {design.title}</div></>}
                 </div>
               ) : (
                 <div className="flex flex-col overflow-hidden rounded-[28px] border-[6px] border-slate-800 shadow-2xl" style={{ height: ps.mh, ...bgStyle(p.background || theme.background) }}>
+                  {p.html ? <Mock html={p.html} vp={vp} scale={SCALE[device]} /> : <>
                   <div className="relative flex items-center justify-between px-4 pb-1 pt-1.5 text-[9px] font-semibold" style={{ ...bgStyle(theme.header), color: theme.text }}>
                     <span>9:41</span><span className="absolute left-1/2 top-1 h-3.5 w-16 -translate-x-1/2 rounded-full bg-slate-800" /><span>▂▄▆ ▮</span>
                   </div>
@@ -143,13 +155,14 @@ export default function FlowDiagram({ design, device = 'desktop', viewport }: { 
                   </div>
                   <div className="flex justify-around border-t border-black/5 py-1.5" style={bgStyle(theme.header)}>
                     {[0, 1, 2, 3].map((i) => <span key={i} className="h-3 w-3 rounded" style={{ backgroundColor: i === 0 ? theme.primary : theme.text, opacity: i === 0 ? 1 : 0.25 }} />)}
-                  </div>
+                  </div></>}
                 </div>
               )}
             </div>
             <div className="pt-6" style={{ width: NOTE_W }}>
               <div className="rounded-lg border border-white/10 bg-[#0b0d1a]/85 p-2.5 backdrop-blur">
                 <div className="mb-1.5 line-clamp-2 text-[11px] text-slate-400">{p.description}</div>
+                {!!p.data?.length && <div className="mb-1.5 rounded bg-sky-500/10 p-1.5 text-[10px] leading-snug text-sky-200"><div className="font-semibold">数据</div>{p.data.map((x) => <div key={x} className="line-clamp-2">· {x}</div>)}</div>}
                 <ul className="space-y-1.5">
                   {p.elements.map((e, j) => (
                     <li key={j} className="text-[11px] leading-snug">

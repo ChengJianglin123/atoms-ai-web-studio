@@ -1,15 +1,15 @@
 import { client } from '@/lib/api';
 
-export type Stage = 'clarify' | 'design' | 'stack' | 'coding' | 'testing';
+export type Stage = 'clarify' | 'design' | 'stack' | 'coding' | 'verifying' | 'ci' | 'testing';
 export interface ChatMsg { role: 'user' | 'ai'; content: string }
 export interface DesignElement { label: string; type: string; action: string; states: string[] }
-export interface DesignPage { id: string; name: string; description: string; background?: string; elements: DesignElement[] }
+export interface DesignPage { id: string; name: string; description: string; background?: string; html?: string; page?: string; state?: string; data?: string[]; elements: DesignElement[] }
 export interface DesignTheme { background: string; surface: string; primary: string; text: string; header: string }
 export interface Transition { from: string; to: string; trigger: string }
 export interface Design { title: string; summary: string; theme?: DesignTheme; pages: DesignPage[]; transitions: Transition[] }
 export interface CodeFile { path: string; content: string }
 export interface Question { question: string; options: string[] }
-export type JobKind = 'clarify' | 'design' | 'source' | 'demo';
+export type JobKind = 'clarify' | 'design' | 'source' | 'demo' | 'ci' | 'tests';
 export interface Job {
   id: number;
   kind: JobKind;
@@ -79,6 +79,8 @@ export const STAGE_LABEL: Record<Stage, { text: string; done: boolean }> = {
   design: { text: '设计图待确认', done: false },
   stack: { text: '待选择技术栈', done: false },
   coding: { text: '代码生成中', done: false },
+  verifying: { text: '运行验证中', done: false },
+  ci: { text: 'CI 构建测试中', done: false },
   testing: { text: '已生成', done: true },
 };
 
@@ -111,6 +113,7 @@ export const api = {
   createJob: (project_id: number, kind: JobKind, args: Record<string, string> = {}) => invoke<Job>('/api/v1/studio/jobs', 'POST', { project_id, kind, args }),
   getJob: (jobId: number) => invoke<Job>(`/api/v1/studio/jobs/${jobId}`, 'GET'),
   latestJob: (projectId: number) => invoke<Job | null>(`/api/v1/studio/projects/${projectId}/latest_job`, 'GET'),
+  verify: (id: number, r: { ok: boolean; error: string; visible?: number; controls?: number; changed?: boolean }) => invoke<{ stage: Stage; ok: boolean; error: string }>(`/api/v1/studio/projects/${id}/verify`, 'POST', { visible: 0, controls: 0, changed: false, ...r }),
   publish: (id: number) => invoke<Showcase>('/api/v1/studio/publish', 'POST', { id }),
   showcase: () => invoke<Showcase[]>('/api/v1/studio/showcase', 'GET'),
   publicApp: (slug: string) => invoke<Showcase & { demo_html: string }>(`/api/v1/studio/public/${slug}`, 'GET'),

@@ -6,13 +6,15 @@ import { toast } from 'sonner';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from '@/components/ui/dialog';
+import { verifyApp } from '@/lib/verifyApp';
+import { bundleApp } from '@/lib/bundleApp';
 import FlowDiagram, { SIZE_LIMITS, SIZE_PRESETS, type Device } from '@/components/FlowDiagram';
 import CosmosBackground from '@/components/CosmosBackground';
 import UltimateLogo from '@/components/UltimateLogo';
 import { api, BACKENDS, errMsg, FRONTENDS, type ChatMsg, type Job, type JobKind, type Project, type Question } from '@/lib/studio';
 
 type Busy = '' | 'clarify' | 'design' | 'code';
-const CODE_STEPS = ['生成前后端项目源码', '生成可运行的测试应用', '启动测试环境'];
+const CODE_STEPS = ['生成 React + TypeScript 项目源码', '编译构建（React + TypeScript → 可运行页面）', '运行验证构建产物'];
 
 export default function Studio() {
   const id = Number(useParams().id);
@@ -84,15 +86,42 @@ export default function Studio() {
     catch (e) { setError(errMsg(e)); setBusy(''); }
   }, [afterClarify, poll, runJob]);
 
-  const runCode = useCallback(async (instruction: string, from: 'source' | 'demo' = 'source', existing?: Job) => {
-    setBusy('code'); setError(''); setStep(from === 'source' ? 0 : 1);
-    try {
-      if (from === 'source') { await (existing ? poll(existing) : runJob('source', { instruction })); setStep(1); existing = undefined; }
-      await (existing ? poll(existing) : runJob('demo', { instruction }));
-      setStep(2); await reload(); setFile(0); setStep(3);
-    } catch (e) { setError(errMsg(e)); }
-    finally { setBusy(''); }
-  }, [poll, runJob, reload]);
+  const runCode = useCallback(async (instruction: string, existing?: Job, from: 'source' | 'ci' | 'verify' = 'source') => {
+    setBusy('code'); setError('');
+    let ins = instruction, fr = from, ex = existing;
+    for (let retry = 0; ; retry++) {
+      try {
+        if (fr === 'source') { setStep(0); await (ex ? poll(ex) : runJob('source', { instruction: ins })); ex = undefined; fr = 'ci'; }
+        if (fr === 'ci') {
+          setStep(1);
+          const src = await api.get(id);
+          const html = await bundleApp(src.code_files, src.title);
+          await api.update(id, { demo_html: html, code_version: (src.code_version || 0) + 1, stage: 'verifying' });
+          await reload(); fr = 'verify';
+        }
+        setStep(2);
+        const proj = await api.get(id);
+        const r = await verifyApp(proj.demo_html);
+        const v = await api.verify(id, r);
+        await reload();
+        if (!v.ok) throw new Error(`测试应用运行验证未通过：${v.error || r.error}`);
+        setFile(0); setStep(3);
+        break;
+      } catch (e) {
+        const msg = errMsg(e);
+        if (retry >= 2) { setError(msg); break; }
+        ex = undefined;
+        const verifyFail = msg.startsWith('测试应用运行验证未通过'), ciFail = msg.startsWith('构建失败');
+        if (verifyFail || ciFail) {
+          toast.info(`检测到问题，正在第 ${retry + 1}/2 次自动修复…`);
+          fr = 'source';
+          ins = verifyFail ? `修复以下运行问题，保证页面加载后无报错并完整渲染出可操作界面：${msg}`
+            : `修复以下编译构建失败问题（只能使用 react 与 react-dom，相对路径引用必须指向真实存在的文件和导出）：${msg.slice(-2000)}`;
+        } else toast.info(`生成失败，正在第 ${retry + 1}/2 次重试…`);
+      }
+    }
+    setBusy('');
+  }, [id, poll, runJob, reload]);
 
   useEffect(() => {
     if (started.current) return;
@@ -101,18 +130,19 @@ export default function Studio() {
       try {
         const proj = await api.get(id);
         setP(proj);
-        if (proj.frontend_stack) setFe(proj.frontend_stack);
-        if (proj.backend_stack) setBe(proj.backend_stack);
         const job = await api.latestJob(id);
         const active = job && (job.status === 'queued' || job.status === 'running');
         const ins = job?.args.instruction || '';
         if (job && active) {
           if (job.kind === 'clarify') runClarify(ins, job);
           else if (job.kind === 'design') runDesign('', ins, job);
-          else runCode(ins, job.kind, job);
-        } else if (job?.status === 'done' && job.kind === 'source' && proj.stage === 'coding') runCode(ins, 'demo');
+          else if (job.kind === 'source') runCode(ins, job);
+        } else if (proj.stage === 'stack') {
+          setP({ ...proj, stage: 'design' }); await api.update(id, { stage: 'design' });
+        } else if (proj.stage === 'ci' || (job?.status === 'done' && job.kind === 'source' && proj.stage === 'coding')) runCode('', undefined, 'ci');
+        else if (proj.stage === 'verifying') runCode('', undefined, 'verify');
         else if (job?.status === 'done' && job.kind === 'clarify' && proj.stage === 'clarify') afterClarify(job);
-        else if (job?.status === 'failed' && proj.stage !== 'testing') setError(job.error);
+        else if (job?.status === 'failed' && proj.stage !== 'testing') { setStep(0); setError(job.error); }
         else if (!job && proj.stage === 'clarify' && !proj.design) runClarify('');
       } catch (e) { setError(errMsg(e)); }
       finally { setReady(true); }
@@ -138,7 +168,7 @@ export default function Studio() {
   const startCode = async () => {
     if (!p) return;
     setBusy('code'); setError(''); setStep(0);
-    await patch({ frontend_stack: fe, backend_stack: be, stage: 'coding' });
+    await patch({ frontend_stack: 'React + TypeScript', backend_stack: '无（纯前端）', stage: 'coding' });
     await runCode('');
   };
 
@@ -151,7 +181,7 @@ export default function Studio() {
 
   const save = async () => {
     if (!p) return;
-    try { await api.update(id, { code_files: p.code_files, demo_html: p.demo_html, code_version: p.code_version, messages: p.messages, stage: 'testing' }); setDirty(false); toast.success(`已保存 · 版本 v${p.code_version}`); }
+    try { await api.update(id, { code_files: p.code_files, demo_html: p.demo_html, code_version: p.code_version, messages: p.messages }); setDirty(false); toast.success(`已保存 · 版本 v${p.code_version}`); }
     catch (e) { toast.error('保存失败', { description: errMsg(e) }); }
   };
 
@@ -202,7 +232,7 @@ export default function Studio() {
   );
 
   // 页面5：代码生成中
-  if (p.stage === 'coding') return (
+  if (p.stage === 'coding' || p.stage === 'verifying' || p.stage === 'ci') return (
     <Shell p={p}>
       <div className="mx-auto mt-16 max-w-xl rounded-2xl border border-white/15 bg-[#0b0d1a]/75 p-8 backdrop-blur-md">
         <h1 className="text-2xl font-bold">{error ? '代码生成失败' : '正在生成代码'}</h1>
@@ -217,8 +247,12 @@ export default function Studio() {
           ))}
         </ul>
         <p className="mt-6 text-xs text-slate-500">完整代码生成通常需要 1~3 分钟，请不要关闭页面。</p>
-        {error && <div className="mt-4 flex items-center justify-between rounded bg-red-500/10 p-3 text-sm text-red-300">{error}
-          <Button size="sm" onClick={() => runCode('')} disabled={!!busy}>重试</Button></div>}
+        {error && <div className="mt-4 flex items-center justify-between gap-3 rounded bg-red-500/10 p-3 text-sm text-red-300"><pre className="max-h-64 flex-1 overflow-auto whitespace-pre-wrap font-sans">{error}</pre>
+          <span className="flex shrink-0 gap-2">
+<Button size="sm" className="bg-gradient-to-r from-amber-400 to-fuchsia-500 font-semibold text-black hover:opacity-90" disabled={!!busy}
+              onClick={() => runCode(`修复以下问题，保证依赖可装、构建成功、页面加载后无报错并完整渲染出可操作界面：${error.slice(-2000)}`)}>自动修复</Button>
+            <Button size="sm" variant="outline" className="border-white/20 !bg-transparent text-slate-200 hover:!bg-transparent" onClick={() => runCode('')} disabled={!!busy}>重新生成</Button>
+          </span></div>}
         {ready && !busy && !error && step === 0 && <Button className="mt-4 bg-gradient-to-r from-amber-400 to-fuchsia-500 font-semibold text-black hover:opacity-90" onClick={() => runCode('')}>开始生成</Button>}
       </div>
     </Shell>
@@ -236,7 +270,7 @@ export default function Studio() {
         <Button size="sm" className="bg-gradient-to-r from-amber-400 to-fuchsia-500 font-semibold text-black hover:opacity-90" onClick={publish} disabled={!!busy}><Rocket className="mr-1 h-4 w-4" />发布</Button>
       </>
     ) : p.design && !working && !questions.length ? (
-      <Button size="sm" className="bg-gradient-to-r from-amber-400 to-fuchsia-500 font-semibold text-black hover:opacity-90" onClick={() => patch({ stage: 'stack' })}><Code2 className="mr-1 h-4 w-4" />生成代码</Button>
+      <Button size="sm" className="bg-gradient-to-r from-amber-400 to-fuchsia-500 font-semibold text-black hover:opacity-90" onClick={startCode} disabled={!!busy}><Code2 className="mr-1 h-4 w-4" />生成代码</Button>
     ) : null}>
       <div className="flex h-[calc(100vh-57px)]">
         <aside className="flex w-[360px] shrink-0 flex-col border-r border-white/10 bg-[#05060f]/70 backdrop-blur-md">
